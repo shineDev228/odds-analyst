@@ -1,14 +1,30 @@
 # ---------------------------------------------------------------------------
-# ODDS ANALYST — Alternative Docker (non utilisée en développement)
+# ODDS ANALYST — pile complète Docker
 #
-# Le développement actuel utilise PostgreSQL installé nativement sous Windows
-# (voir docs/adr/0002-postgresql-natif-sans-docker.md), car Docker Desktop
-# exige Windows 10 21H2 minimum.
+#   docker compose up -d --build
 #
-# Ce fichier reste prêt pour une migration ultérieure :
-#   docker compose up -d db
-# puis restaurer une sauvegarde produite par infra/scripts/backup.ps1.
+# Services :
+#   db   PostgreSQL 16                 (hôte : 127.0.0.1:5433)
+#   api  FastAPI + moteur statistique  (hôte : 127.0.0.1:8001)
+#   web  Next.js                       (hôte : http://localhost:3100)
+#
+# Les valeurs sont lues dans le fichier .env à la racine (voir .env.example).
+# PostgreSQL est publié sur 5433 pour ne pas entrer en conflit avec une
+# installation native sur 5432. L'API est publiée sur 8001 car le port 8000
+# peut être occupé par un autre service ; l'interface joint l'API par le
+# réseau interne (http://api:8000), pas par le port publié.
+#
+# Les données persistent dans les volumes nommés odds_analyst_pgdata (base)
+# et odds_analyst_csv (fichiers CSV téléchargés).
 # ---------------------------------------------------------------------------
+
+name: odds-analyst
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
 
 services:
   db:
@@ -18,17 +34,126 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-odds_analyst}
       POSTGRES_USER: ${POSTGRES_USER:-odds_analyst_app}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?definir POSTGRES_PASSWORD dans .env}
-      TZ: Europe/Paris
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Définir POSTGRES_PASSWORD dans le fichier .env}
+      TZ: ${APP_TIMEZONE:-Europe/Paris}
     ports:
-      - "127.0.0.1:5432:5432"
+      # 5433 côté hôte : évite le PostgreSQL natif du poste sur 5432.
+      - "127.0.0.1:${DB_HOST_PORT:-5433}:5432"
     volumes:
       - odds_analyst_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-odds_analyst_app} -d ${POSTGRES_DB:-odds_analyst}"]
-      interval: 10s
+      # Les « $$ » empêchent Compose d'interpréter les variables : c'est le
+      # shell du conteneur qui les développe.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 12
+      start_period: 10s
+    networks:
+      - odds_net
+    logging: *default-logging
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    container_name: odds_analyst_api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      # Toutes les options du .env (quotas, connecteurs, sessions…) sont
+      # transmises telles quelles. Les valeurs ci-dessous les surchargent.
+      - path: .env
+        required: false
+    environment:
+      # La pile Docker est traitée comme un déploiement : le .env natif peut
+      # rester en développement, la surcouche dev force ces deux valeurs.
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_TIMEZONE: ${APP_TIMEZONE:-Europe/Paris}
+      # Le service « db » remplace localhost et le port interne 5432.
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-odds_analyst_app}:${POSTGRES_PASSWORD:?Définir POSTGRES_PASSWORD dans le fichier .env}@db:5432/${POSTGRES_DB:-odds_analyst}
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+      WEB_URL: http://localhost:${WEB_PORT:-3100}
+      SECRET_KEY: ${SECRET_KEY:?Définir SECRET_KEY dans le fichier .env}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      # Volume nommé : les CSV téléchargés survivent au conteneur.
+      CSV_STORAGE_DIR: /srv/app/data/local/csv
+      AUTO_SYNC_ENABLED: ${AUTO_SYNC_ENABLED:-true}
+      BIGBALLSDATA_KEY: ${BIGBALLSDATA_KEY:-}
+      THE_ODDS_API_KEY: ${THE_ODDS_API_KEY:-}
+      FOOTBALL_DATA_KEY: ${FOOTBALL_DATA_KEY:-}
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-8001}:8000"
+    volumes:
+      - odds_analyst_csv:/srv/app/data/local/csv
+    healthcheck:
+      # La santé exige une base joignable, pas seulement un processus vivant.
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import json, urllib.request;
+          data = json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=5));
+          raise SystemExit(0 if data.get('database') == 'ok' else 1)
+      interval: 10s
+      timeout: 8s
+      retries: 6
+      start_period: 30s
+    networks:
+      - odds_net
+    logging: *default-logging
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+      args:
+        # Figé à la construction : les réécritures Next.js pointent vers l'API
+        # interne au réseau Compose.
+        API_URL: http://api:8000
+        HTTPS_ENABLED: ${HTTPS_ENABLED:-false}
+    container_name: odds_analyst_web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      PORT: "3100"
+      HOSTNAME: 0.0.0.0
+      API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3100}:3100"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3100/connexion')
+          .then((r) => process.exit(r.ok ? 0 : 1))
+          .catch(() => process.exit(1))
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      start_period: 20s
+    networks:
+      - odds_net
+    logging: *default-logging
 
 volumes:
   odds_analyst_pgdata:
+    name: odds_analyst_pgdata
+  odds_analyst_csv:
+    name: odds_analyst_csv
+
+networks:
+  odds_net:
+    name: odds_analyst_net
+    driver: bridge

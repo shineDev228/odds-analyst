@@ -1,0 +1,61 @@
+# ---------------------------------------------------------------------------
+# ODDS ANALYST — surcouche de développement avec rechargement à chaud
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+#
+# Le code des deux applications est monté depuis le poste. Les dépendances
+# restent dans l'image (/opt/venv pour l'API, volume anonyme /app/node_modules
+# pour l'interface) afin qu'elles ne soient pas masquées par le montage.
+#
+# Ce mode n'est pas destiné à la production : pas de build autonome, rechargement
+# permanent et code source accessible dans le conteneur.
+# ---------------------------------------------------------------------------
+
+services:
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+      args:
+        # Chaîne vide : uv installe aussi les dépendances de développement
+        # (pytest, ruff, mypy).
+        UV_SYNC_FLAGS: ""
+    command:
+      - uvicorn
+      - app.main:app
+      - --reload
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+    environment:
+      APP_ENV: development
+      APP_DEBUG: "true"
+    volumes:
+      # Le volume CSV de la pile principale reste monté par le fichier de base.
+      - ./apps/api:/srv/app/apps/api
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+      # Étape contenant uniquement node_modules.
+      target: deps
+    command:
+      - npm
+      - run
+      - dev
+      - --
+      - -H
+      - 0.0.0.0
+    environment:
+      NEXT_TELEMETRY_DISABLED: "1"
+      API_URL: http://api:8000
+      # Surveillance des fichiers fiable à travers le montage Windows/macOS.
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - ./apps/web:/app
+      # Conserve les modules installés dans l'image et le cache Next.js dans le
+      # conteneur : plus rapide et évite les fichiers .next corrompus côté hôte.
+      - /app/node_modules
+      - /app/.next

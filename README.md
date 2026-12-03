@@ -90,6 +90,84 @@ powershell -ExecutionPolicy Bypass -File infra/scripts/dev.ps1
 
 ---
 
+## Démarrage avec Docker
+
+La pile complète (PostgreSQL, API, interface) tient dans un seul
+`docker-compose.yml`. Docker Desktop doit être démarré.
+
+```powershell
+# 1. Configuration (une seule fois)
+Copy-Item .env.example .env
+# puis renseigner POSTGRES_PASSWORD et SECRET_KEY
+
+# 2. Construire et démarrer les trois services
+docker compose up -d --build
+
+# 3. Suivre l'état
+docker compose ps
+docker compose logs -f
+```
+
+| Service | Adresse |
+|---|---|
+| Interface | http://localhost:3100 |
+| API | http://localhost:8001/api/v1/health |
+| Documentation API | http://localhost:8001/docs |
+| PostgreSQL | `127.0.0.1:5433` (utilisateur et base du `.env`) |
+
+Au premier lancement, la base est vide : les migrations Alembic sont appliquées
+automatiquement, puis la page **Première utilisation** crée le compte
+administrateur.
+
+### Commandes utiles
+
+```powershell
+# Arrêter sans supprimer les données
+docker compose down
+
+# Reconstruire après une modification du code
+docker compose up -d --build
+
+# Journal d'un seul service
+docker compose logs -f api
+
+# Sauvegarde / restauration de la base Docker
+powershell -ExecutionPolicy Bypass -File infra/scripts/docker-backup.ps1
+powershell -ExecutionPolicy Bypass -File infra/scripts/docker-restore.ps1 `
+  -BackupFile infra\backups\odds_analyst-AAAAMMJJ-HHMMSS.dump
+
+# Tout supprimer, volumes compris (destructif)
+docker compose down -v
+```
+
+### Mode développement avec rechargement à chaud
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
+Le code de `apps/api` et `apps/web` est monté depuis le poste ; l'API recharge
+à chaque modification et Next.js recompile à la demande. Les dépendances
+restent dans les images.
+
+### Données et réseau
+
+- `odds_analyst_pgdata` : base PostgreSQL.
+- `odds_analyst_csv` : fichiers CSV téléchargés (xG et cotes de clôture).
+- `odds_analyst_net` : réseau interne ; l'interface joint l'API par
+  `http://api:8000`, jamais par le port publié.
+
+Pour une mise en production derrière un reverse proxy TLS, passer
+`HTTPS_ENABLED=true` (et `COOKIE_SECURE=true`) : HSTS et
+`upgrade-insecure-requests` ne sont activés que dans ce cas. En HTTP simple,
+les laisser à `false`, sinon l'interface tente de charger ses ressources en
+HTTPS.
+
+Le détail de l'exploitation Docker est dans
+[`docs/exploitation/docker.md`](docs/exploitation/docker.md).
+
+---
+
 ## Fonctionnalités disponibles
 
 - **Authentification** : compte unique, mot de passe haché avec Argon2id, sessions
@@ -268,6 +346,7 @@ Les tests s'exécutent sur une base SQLite en mémoire : la CI ne se connecte ni
 
 | Sujet | Document |
 |---|---|
+| Pile Docker : services, volumes, sauvegarde, HTTPS | `docs/exploitation/docker.md` |
 | En-têtes, CSP, sessions, CSRF, clés | `docs/exploitation/securite.md` |
 | Sauvegarde et restauration vérifiée | `docs/exploitation/sauvegarde-restauration.md` |
 | Pannes courantes, ports, quotas | `docs/exploitation/depannage.md` |

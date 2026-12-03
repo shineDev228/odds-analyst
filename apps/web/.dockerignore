@@ -1,0 +1,14 @@
+# Contexte de construction : apps/web
+node_modules/
+.next/
+out/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+npm-debug.log*
+.env
+.env.*
+*.log
+Dockerfile
+.dockerignore

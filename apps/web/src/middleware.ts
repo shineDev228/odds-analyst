@@ -16,6 +16,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 const PRODUCTION = process.env.NODE_ENV === "production";
+// Une application servie en HTTP simple ne doit pas recevoir
+// « upgrade-insecure-requests » : le navigateur basculerait les ressources
+// same-origin en HTTPS et l'interface ne se chargerait plus.
+const HTTPS = process.env.HTTPS_ENABLED === "true";
 
 const DIRECTIVES_COMMUNES = [
   "default-src 'self'",
@@ -37,7 +41,7 @@ function construireCsp(nonce: string | null): string {
   const connect = PRODUCTION ? "connect-src 'self'" : "connect-src 'self' ws: wss:";
 
   const directives = [...DIRECTIVES_COMMUNES, script, connect];
-  if (PRODUCTION) {
+  if (PRODUCTION && HTTPS) {
     directives.push("upgrade-insecure-requests");
   }
   return directives.join("; ");
