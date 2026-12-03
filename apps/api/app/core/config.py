@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     # HSTS n'a de sens qu'en HTTPS ; il suit donc `cookie_secure`.
     hsts_max_age_seconds: int = 63_072_000
+    # En production, la création du premier compte n'est acceptée que depuis
+    # une adresse de bouclage. Derrière un proxy local (Docker Compose), la
+    # requête arrive depuis une adresse privée : il faut alors désactiver ce
+    # garde-fou, l'application n'étant publiée que sur 127.0.0.1.
+    bootstrap_local_only: bool = True
 
     # Limitation des tentatives de connexion
     login_max_attempts: int = 5

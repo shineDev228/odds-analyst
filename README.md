@@ -117,7 +117,9 @@ docker compose logs -f
 
 Au premier lancement, la base est vide : les migrations Alembic sont appliquées
 automatiquement, puis la page **Première utilisation** crée le compte
-administrateur.
+administrateur. Compose définit `BOOTSTRAP_LOCAL_ONLY=false` car la requête
+passe par le conteneur web ; les ports restent publiés sur `127.0.0.1`
+uniquement.
 
 ### Commandes utiles
 

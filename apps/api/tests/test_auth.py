@@ -1,5 +1,7 @@
 """Tests d'authentification, de session et de protection CSRF."""
 
+import pytest
+from app.core.config import settings
 from fastapi.testclient import TestClient
 
 from tests.conftest import ADMIN_EMAIL, ADMIN_PASSWORD
@@ -25,6 +27,35 @@ def test_bootstrap_creates_admin_and_logs_in(guest: TestClient) -> None:
     status = guest.get("/api/v1/auth/status").json()
     assert status["admin_configured"] is True
     assert status["authenticated"] is True
+
+
+def test_bootstrap_rejects_non_local_client_in_production(
+    guest: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "bootstrap_local_only", True)
+
+    response = guest.post(
+        "/api/v1/auth/bootstrap",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
+    )
+
+    assert response.status_code == 403
+    assert "machine locale" in response.json()["detail"]
+
+
+def test_bootstrap_allows_proxy_client_when_local_only_is_disabled(
+    guest: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "app_env", "production")
+    monkeypatch.setattr(settings, "bootstrap_local_only", False)
+
+    response = guest.post(
+        "/api/v1/auth/bootstrap",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
+    )
+
+    assert response.status_code == 201
 
 
 def test_bootstrap_twice_is_rejected(guest: TestClient) -> None:

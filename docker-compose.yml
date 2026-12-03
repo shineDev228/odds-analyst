@@ -79,6 +79,10 @@ services:
       API_PORT: "8000"
       WEB_URL: http://localhost:${WEB_PORT:-3100}
       SECRET_KEY: ${SECRET_KEY:?Définir SECRET_KEY dans le fichier .env}
+      # La création initiale arrive depuis le conteneur web (adresse privée),
+      # jamais depuis 127.0.0.1. Les ports n'étant publiés que sur la boucle
+      # locale de l'hôte, l'amorçage reste protégé par le réseau.
+      BOOTSTRAP_LOCAL_ONLY: ${BOOTSTRAP_LOCAL_ONLY:-false}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_FORMAT: ${LOG_FORMAT:-json}

@@ -47,7 +47,7 @@ def status_(request: Request, db: deps.DbSession) -> AuthStatus:
 def bootstrap(
     payload: BootstrapRequest, request: Request, response: Response, db: deps.DbSession
 ) -> User:
-    if settings.is_production:
+    if settings.is_production and settings.bootstrap_local_only:
         client = request.client.host if request.client else ""
         if client not in _LOOPBACK:
             raise HTTPException(
